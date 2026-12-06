@@ -10,4 +10,6 @@ safety settings when the file is missing, so a first launch cannot hit the
 desktop GPU-detiling path that hangs the PS4's first 3D frame. Copying this file
 is still recommended: it is the configuration the published measurements were
 taken with, and it includes the audio core and profiling choices that are not
-part of the built-in defaults.
+part of the built-in defaults. It also enables the PS4 mixer helper workers
+with the audio buffer and priority settings verified to eliminate Slim
+underruns.

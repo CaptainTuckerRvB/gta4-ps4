@@ -9,6 +9,13 @@ gta4_ps4_trace = false
 # First 3D frame hangs the GPU in texture prep with GPU detile; detile on the CPU.
 gta4_native_gpu_detile = false
 
+# Give the guest mixer two helper workers; these were verified to eliminate
+# PS4 Slim audio underruns with the settings below.
+ps4_mixer_helpers = true
+ps4_audio_core = -2
+ps4_audio_thread_priority = 610
+ps5_audio_frames = 32
+
 # Xbox 360 / Android render target sizes (the 4096x4096 point-shadow cache ran out of GPU memory).
 gta4_shadow_map_base_size = 256
 gta4_reflection_resolution = "original"

@@ -119,8 +119,8 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   context_data_first_ptr_ = memory()->SystemHeapAlloc(sizeof(XMA_CONTEXT_DATA) * kContextCount, 256,
                                                       memory::kSystemHeapPhysical);
   context_data_last_ptr_ = context_data_first_ptr_ + (sizeof(XMA_CONTEXT_DATA) * kContextCount - 1);
-  register_file_[XmaRegister::ContextArrayAddress] =
-      memory()->GetPhysicalAddress(context_data_first_ptr_);
+  register_file_.Store(XmaRegister::ContextArrayAddress,
+                       memory()->GetPhysicalAddress(context_data_first_ptr_));
 
   // Setup XMA contexts.
   for (size_t i = 0; i < kContextCount; ++i) {
@@ -130,7 +130,7 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
       assert_always();
     }
   }
-  register_file_[XmaRegister::NextContextIndex] = 1;
+  register_file_.Store(XmaRegister::NextContextIndex, 1);
   context_bitmap_.Resize(kContextCount);
 
   worker_running_ = true;
@@ -292,6 +292,7 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
   auto r = (addr & 0xFFFF) / 4;
 
   assert_true(r < XmaRegisterFile::kRegisterCount);
+  uint32_t value = 0;
 
   switch (r) {
     case XmaRegister::ContextArrayAddress:
@@ -301,12 +302,12 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
       // context being processed.
       // If bit 200h is set, the locking code will possibly collide on hardware
       // IDs and error out, so we should never set it (I think?).
-      uint32_t& current_context_index = register_file_[XmaRegister::CurrentContextIndex];
-      uint32_t& next_context_index = register_file_[XmaRegister::NextContextIndex];
       // To prevent games from seeing a stuck XMA context, return a rotating
       // number.
-      current_context_index = next_context_index;
-      next_context_index = (next_context_index + 1) % kContextCount;
+      std::lock_guard<std::mutex> lock(context_index_mutex_);
+      value = register_file_.Load(XmaRegister::NextContextIndex);
+      register_file_.Store(XmaRegister::CurrentContextIndex, value);
+      register_file_.Store(XmaRegister::NextContextIndex, (value + 1) % kContextCount);
       break;
     }
     default:
@@ -319,7 +320,10 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
       break;
   }
 
-  return rex::byte_swap(register_file_[r]);
+  if (r != XmaRegister::CurrentContextIndex) {
+    value = register_file_.Load(r);
+  }
+  return rex::byte_swap(value);
 }
 
 void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
@@ -329,7 +333,12 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
   value = rex::byte_swap(value);
 
   assert_true(r < XmaRegisterFile::kRegisterCount);
-  register_file_[r] = value;
+  if (r == XmaRegister::CurrentContextIndex || r == XmaRegister::NextContextIndex) {
+    std::lock_guard<std::mutex> lock(context_index_mutex_);
+    register_file_.Store(r, value);
+  } else {
+    register_file_.Store(r, value);
+  }
 
   if (r >= XmaRegister::Context0Kick && r <= XmaRegister::Context9Kick) {
     handoff::Span handoff_kick("xma-kick", r, value);
@@ -391,7 +400,7 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
         diagnostics::gta4_transition::EventSource::kXma,
         diagnostics::gta4_transition::EventType::kXmaKickComplete, 0, 0, 0,
         diagnostics::gta4_transition::kFlagAfter, ready_word,
-        register_file_[r], base_context_id);
+        register_file_.Load(r), base_context_id);
   } else if (r >= XmaRegister::Context0Lock && r <= XmaRegister::Context9Lock) {
     // Context lock command.
     // This requests a lock by flagging the context.

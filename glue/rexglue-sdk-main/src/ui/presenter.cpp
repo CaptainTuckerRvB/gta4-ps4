@@ -94,6 +94,10 @@ REXCVAR_DEFINE_BOOL(present_allow_overscan_cutoff, false, "UI/Presenter",
                     "Allow overscan cutoff based on safe area settings")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
+#if REX_PLATFORM_PS4
+REXCVAR_DECLARE(bool, ps4_periodic_frame_trace);
+#endif
+
 namespace {
 using GuestOutputPaintConfig = rex::ui::Presenter::GuestOutputPaintConfig;
 
@@ -103,6 +107,10 @@ void Ps4GfxTrace(unsigned site, const char* stage, uint64_t a = 0, uint64_t b = 
   static std::atomic<uint32_t> counts[8]{};
   const uint32_t count = counts[site].fetch_add(1, std::memory_order_relaxed) + 1;
   if (count > 8 && count % 120 != 0) return;
+  // Keep startup and the other presenter diagnostics. Recurring guest refresh
+  // logs are opt-in because the kernel debug output can block the recorder.
+  if (count > 8 && (site == 6 || site == 7) &&
+      !REXCVAR_GET(ps4_periodic_frame_trace)) return;
   char line[256];
   std::snprintf(line, sizeof(line), "[PS4 gfx] %s n=%u a=%llx b=%llx c=%llx\n", stage,
                 count, static_cast<unsigned long long>(a),

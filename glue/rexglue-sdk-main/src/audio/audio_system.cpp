@@ -74,6 +74,8 @@ REXCVAR_DEFINE_INT32(ps4_audio_thread_priority, 0, "Audio",
                      "PS4: priority of the audio worker and the game's mixing thread (256 highest, "
                      "700 normal, 767 lowest; 0 = leave them at the default)")
     .range(0, 767);
+REXCVAR_DEFINE_BOOL(ps4_mixer_helpers, false, "Audio",
+                    "PS4: use guest mixer helper threads on cores 1 and 2");
 extern "C" int32_t scePthreadSetprio(pthread_t thread, int prio);
 extern "C" int32_t scePthreadGetprio(pthread_t thread, int32_t* prio);
 // [ps4 port] Raises the calling audio thread above the render threads (as the

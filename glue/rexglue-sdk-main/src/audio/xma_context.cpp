@@ -79,8 +79,8 @@ namespace {
 // [ps4 port] Each guest clear/release of an XMA context needs a fresh FFmpeg
 // decoder (xma_decoder_lifecycle.h), and opening one builds its MDCT tables:
 // ~6% of the game's audio mixing thread in play (CVI), which has no time to
-// spare. Here a helper thread keeps a few opened decoders ready per format the
-// game has asked for, and frees the retired ones.
+// spare. Here a helper thread prewarms common formats at PS4 startup, keeps a
+// few opened decoders ready per active format, and frees retired ones.
 class Ps4XmaDecoderPool {
  public:
   static Ps4XmaDecoderPool& Get() {
@@ -93,6 +93,7 @@ class Ps4XmaDecoderPool {
     codec_ = codec;
     Format& format = FormatFor(sample_rate, channels);
     format.wanted = true;
+    format.target_ready = kReady;
     AVCodecContext* context = nullptr;
     if (!format.ready.empty()) {
       context = format.ready.back();
@@ -108,6 +109,18 @@ class Ps4XmaDecoderPool {
     condition_.notify_one();
     return context;
   }
+  void Warm(AVCodec* codec) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    codec_ = codec;
+    for (int sample_rate : rex::audio::kIdToSampleRate) {
+      for (int channels : {1, 2}) {
+        Format& format = FormatFor(sample_rate, channels);
+        format.wanted = true;
+        format.target_ready = std::max<size_t>(format.target_ready, 1);
+      }
+    }
+    condition_.notify_one();
+  }
   void Retire(AVCodecContext* context) {
     if (!context) return;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -120,6 +133,7 @@ class Ps4XmaDecoderPool {
   struct Format {
     int sample_rate = 0, channels = 0;
     bool wanted = false;
+    size_t target_ready = 0;
     std::vector<AVCodecContext*> ready;
   };
   Ps4XmaDecoderPool() {
@@ -134,7 +148,7 @@ class Ps4XmaDecoderPool {
   Format* Short() {
     if (!codec_) return nullptr;
     for (Format& format : formats_)
-      if (format.wanted && format.ready.size() < kReady) return &format;
+      if (format.wanted && format.ready.size() < format.target_ready) return &format;
     return nullptr;
   }
   void Run() {
@@ -212,6 +226,11 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
     REXAPU_ERROR("XmaContext {}: Codec not found", id);
     return 1;
   }
+#if REX_PLATFORM_PS4
+  if (id == 0 && REXCVAR_GET(ps4_xma_decoder_pool)) {
+    Ps4XmaDecoderPool::Get().Warm(av_codec_);
+  }
+#endif
 
   av_context_ = avcodec_alloc_context3(av_codec_);
   if (!av_context_) {

@@ -33,6 +33,7 @@
 #include <rex/graphics/gta4_native/supersampling_policy.h>
 #include <rex/graphics/gta4_native/upscaling_policy.h>
 #include <rex/graphics/video_mode_util.h>
+#include <rex/graphics/xenos.h>
 #include <rex/graphics/gta4_native/light_trace_context.h>
 #include "rex/graphics/gta4_native/phone_trace.h"
 #include <rex/graphics/gta4_native/tv_trace.h>
@@ -57,6 +58,7 @@
 #include "gta4_help_trace.h"
 #include "gta4_font_selection_trace.h"
 #include "gta4_draw_distance_policy.h"
+#include "gta4_audio_mixer_helpers.h"
 
 REXCVAR_DECLARE(uint32_t, gta4_shadow_map_base_size);
 #if REX_PLATFORM_PS5 || REX_PLATFORM_PS4
@@ -67,6 +69,7 @@ REXCVAR_DECLARE(uint32_t, ps5_water_reflection_every);
 #endif
 #if REX_PLATFORM_PS4
 REXCVAR_DECLARE(bool, ps4_fast_handoff);
+REXCVAR_DECLARE(bool, ps4_mixer_helpers);
 #endif
 REXCVAR_DEFINE_UINT32(gta4_shadow_cascade_count, 0, "GTA IV/Graphics/Shadows",
                       "Directional shadow cascades (0 keeps the stock 5)")
@@ -4417,6 +4420,50 @@ void ApplyNativeShaderState(PPCContext& ctx, uint8_t* base, GuestFunction implem
 }
 
 #if REX_PLATFORM_PS4
+namespace {
+void JoinMixerGroup(PPCContext& ctx, uint8_t* base) {
+  const uint32_t group = ctx.r3.u32;
+  const uint32_t barrier_slot = ctx.r4.u32;
+  if (!REX_LOAD_U32(group + 304)) {
+    return;
+  }
+
+  const uint32_t thread_index = REX_LOAD_U8(ctx.r13.u32 + 268);
+  if (thread_index >= 8) {
+    __imp__sub_82191360(ctx, base);
+    return;
+  }
+
+  uint64_t expected_mask = 0;
+  for (uint32_t index = 0; index < 6; ++index) {
+    if (REX_LOAD_U32(group + 328 - index * 4)) {
+      expected_mask |= uint64_t{1} << (56 - index * 8);
+    }
+  }
+  if (!expected_mask) {
+    __imp__sub_82191360(ctx, base);
+    return;
+  }
+
+  static rex::gta4::MixerGroupBarrier barrier;
+  const bool joined = barrier.Join(
+      barrier_slot, expected_mask, thread_index,
+      [&] { REX_STORE_U8(barrier_slot + thread_index, 1); },
+      [&] { REX_STORE_U64(barrier_slot, 0); }, [] { __builtin_ia32_pause(); });
+  if (!joined) {
+    __imp__sub_82191360(ctx, base);
+  }
+}
+}  // namespace
+
+extern "C" void sub_82191360(PPCContext& ctx, uint8_t* base) {
+  if (REXCVAR_GET(ps4_mixer_helpers)) {
+    JoinMixerGroup(ctx, base);
+    return;
+  }
+  __imp__sub_82191360(ctx, base);
+}
+
 // The Xbox D3D shader-constant setters sub_82A42168 (vertex constants, device
 // registers from 120) and sub_82A42250 (pixel, from 376), natively: r6 float4
 // registers from r5 (any alignment) to the device r3 at ((r4 + first) << 4),
@@ -5917,6 +5964,23 @@ extern "C" void sub_82A44B78(PPCContext& ctx, uint8_t* base) {
     uint32_t word12 = source_descriptor[3];
     uint32_t word16 = source_descriptor[4];
     uint32_t word20 = EncodeNativeFetchAddress(source_descriptor[5]);
+#if REX_PLATFORM_PS4
+    // Immediate-mode HUD masks use a single 4 KiB tiled RGBA texture.
+    // Xbox fetch encoding adds 4 KiB to E0 pointers. The Orbis E0 alias
+    // maps the physical offset directly (PhysicalHeap::Initialize).
+    const auto descriptor = std::bit_cast<rex::graphics::xenos::xe_gpu_texture_fetch_t>(
+        source_descriptor);
+    if (stage == 0 && descriptor.tiled && !descriptor.stacked &&
+        descriptor.format == rex::graphics::xenos::TextureFormat::k_8_8_8_8 &&
+        descriptor.dimension == rex::graphics::xenos::DataDimension::k2DOrStacked &&
+        descriptor.size_2d.width == 31 && descriptor.size_2d.height == 31 &&
+        source_descriptor[1] >= 0xE0000000u) {
+      word4 = source_descriptor[1] & 0x1FFFFFFFu;
+      if (source_descriptor[5] >= 0xE0000000u) {
+        word20 = source_descriptor[5] & 0x1FFFFFFFu;
+      }
+    }
+#endif
     word0 = (word0 & 0xFFC003FF) | (LoadU32(base, fetch) & 0x003FFC00);
     word4 = (word4 & 0xFFFFF7FF) | (LoadU32(base, fetch + 4) & 0x00000800);
     word12 = (word12 & 0x8007FFFF) | (LoadU32(base, fetch + 12) & 0x7FF80000);
