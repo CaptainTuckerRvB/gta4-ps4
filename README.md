@@ -1,9 +1,102 @@
+# GTA IV on PS4 — Continued Fork
+
+This fork continues **[plastikman's GTA IV PS4 port](https://github.com/plastikman/gta4-ps4)** as an active native-port project. It focuses on improving stability, build reproducibility, console-safe defaults, and audio/graphics behavior on jailbroken PS4 systems.
+
+> [!IMPORTANT]
+> This project does **not** include GTA IV game files. You must provide your own legally acquired copy of the Xbox 360 game and Title Update 8.
+
+## Recent changes
+
+- Added PS4-safe built-in defaults when `native.toml` is missing.
+- Added CPU texture detiling and 30 FPS defaults to avoid the PS4 RADV first-frame hang.
+- Added capped draw distance, population density, shadow, reflection, texture-memory, and GPU-arena settings for PS4 stability.
+- Added optional PS4 mixer-helper workers and prewarmed XMA decoder pools for audio improvements.
+- Made XMA context/register state thread-safe and added unit coverage for mixer-barrier behavior.
+- Added a standalone [Ubuntu 26.04 build and package reproduction guide](ps4/UBUNTU-26.04-LOCAL-BUILD.md).
+- Added opt-in opening-draw and periodic-frame diagnostics to reduce recurring debug logging.
+- Preserved the original base-fork documentation below as a historical/reference section.
+
+## Supported setup
+
+- A PS4 or PS4 Pro running [GoldHEN](https://github.com/GoldHEN/GoldHEN).
+- Your own Xbox 360 copy of GTA IV (USA), with Title Update 8.
+- Game data installed on the console at `/data/LibertyRecomp/game`.
+- A Linux build host with the PS4 Orbis SDK and toolchain bundle.
+
+## Current configuration
+
+The tested configuration is in [`ps4/configs/native.toml`](ps4/configs/native.toml). The package itself does not install that file.
+
+Copy it to:
+
+```text
+/data/LibertyRecomp/native.toml
+```
+
+When the file is absent, the executable uses built-in PS4-safe defaults. The recommended configuration includes:
+
+| Setting | Current value | Purpose |
+|---|---:|---|
+| `gta4_native_gpu_detile` | `false` | CPU detiling avoids the PS4 first-frame GPU hang |
+| `gta4_frame_limit` | `30` | Stable frame limit for the PS4 Jaguar cores |
+| `gta4_draw_distance_scale` | `0.5` | Reduces renderer and draw-thread work |
+| `gta4_*_density_scale` | `0.5` | Reduces traffic, parked cars, pedestrians, and scenario population |
+| `gta4_native_shadow_interval` | `2` | Redraws the sun shadow map every second frame |
+| `gta4_shadow_map_base_size` | `256` | Avoids oversized shadow-cache allocations |
+| `gta4_reflection_resolution` | `original` | Uses the Xbox 360 reflection resolution |
+| `gta4_native_texture_memory_limit_mb` | `384` | Limits native texture heap growth |
+| `ps4_gpu_arena_mib` | `1536` | Provides more GPU arena space on console |
+| `ps4_mixer_helpers` | `true` | Enables helper workers for the guest mixer |
+| `ps4_audio_core` | `-2` | Uses the tested PS4 audio core layout |
+| `ps4_audio_thread_priority` | `610` | Uses the tested audio-thread priority |
+
+## Building
+
+The basic build command is:
+
+```sh
+ps4/build-clean.sh
+```
+
+See [`ps4/BUILD.md`](ps4/BUILD.md) for toolchain setup, build directories, and overrides.
+For a complete community-tested Ubuntu 26.04 workflow, see [`ps4/UBUNTU-26.04-LOCAL-BUILD.md`](ps4/UBUNTU-26.04-LOCAL-BUILD.md).
+
+The build script creates the Orbis executable and matching unstripped ELF. See [`ps4/package/README.md`](ps4/package/README.md) for game-free packaging instructions.
+
+## Recent implementation areas
+
+- **Audio:** mixer-helper barrier implementation, XMA register atomicity, context-allocation locking, and decoder pooling/prewarming.
+- **Graphics:** PS4-safe detiling, shadow/reflection limits, GPU arena sizing, texture memory caps, and optional diagnostic tracing.
+- **Builds:** standalone Ubuntu documentation and reproducible package/build notes.
+- **Defaults:** console-specific built-in settings that keep a missing config file usable and safe.
+
+## Runtime logs
+
+The runtime log is stored on the console under:
+
+```text
+/data/Liberty Recompiled/logs/Liberty Recompiled_NNN.log
+```
+
+Useful diagnostics include:
+
+- PS4 audio underruns and mixer callback counts.
+- Render, main, audio, and audio-mixer thread waits.
+- PS4 core layout and audio-core assignment.
+- Optional draw-capture split timing.
+- Native frame and presenter diagnostic summaries.
+
+## Contributing
+
+Issues and pull requests are welcome. Please avoid submitting commercial game assets or proprietary console packages. Keep build artifacts, third-party SDK files, and ownership-sensitive media outside source changes.
+
+---
+
+# Original Base Fork README
+
+The following text is preserved from the original [plastikman/gta4-ps4](https://github.com/plastikman/gta4-ps4) README. It documents the upstream PS4 port and its original status at the time of the fork.
+
 # GTA IV on PS4
-
-Continuing from this for a native port on PS4
-
-
-
 
 > **Archived (2026-12-02):** The goal of running GTA IV at 30+ FPS on PS4 has been achieved using [OrbisDesk](https://github.com/jl-casella/OrbisDesk). Further work is focused on [OrbisDesk](https://github.com/jl-casella/OrbisDesk); this repository remains available as a record of the GTA IV PS4 port.
 
@@ -135,12 +228,8 @@ with GoldHEN's package installer.
 ## Configuration
 
 Settings are read at start-up from `/data/LibertyRecomp/native.toml`.
-`ps4/configs/native.toml` is the config used with build CX. The PKG does not
-install it: without it the port now falls back to PS4-safe built-in defaults
-(CPU texture detiling, 30 FPS, 0.5 draw distance and densities, smaller shadow
-and reflection budgets). Copy the tested file over FTP for the measured
-performance; a missing file is reported at warning level in the log. The
-settings that matter most on the PS4:
+`ps4/configs/native.toml` is the config used with build CX. The settings that
+matter most on the PS4:
 
 | Setting | Value used | Effect |
 |---|---|---|
